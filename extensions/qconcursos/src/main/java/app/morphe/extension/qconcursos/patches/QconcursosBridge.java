@@ -84,9 +84,19 @@ public final class QconcursosBridge {
     }
 
     /**
-     * Patched at build time to invoke FlutterJNI.setSemanticsEnabled(true).
+     * Called from FlutterJNI.attachToNative() to force Semantics enabled.
      */
     public static void enableSemantics(Object flutterJni) {
+        if (flutterJni != null) {
+            invokeSetSemanticsEnabled(flutterJni, true);
+        }
+    }
+
+    /**
+     * Patched at build time to invoke FlutterJNI.setSemanticsEnabled(boolean)
+     * using only parameter registers p0 and p1 (no local registers required).
+     */
+    private static void invokeSetSemanticsEnabled(Object flutterJni, boolean enabled) {
         // Replaced by FlutterSemanticsHookPatch.
     }
 

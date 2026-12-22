@@ -44,18 +44,18 @@ internal val flutterSemanticsHookPatch = bytecodePatch(
             """
         )
 
-        // 3. Patch QconcursosBridge.enableSemantics(Object) to invoke FlutterJNI.setSemanticsEnabled(true).
+        // 3. Patch QconcursosBridge.invokeSetSemanticsEnabled(Object, boolean) to call
+        //    FlutterJNI.setSemanticsEnabled(boolean) using only parameter registers p0 and p1.
         Fingerprint(
             definingClass = BRIDGE_EXTENSION_CLASS,
-            name = "enableSemantics",
-            parameters = listOf("Ljava/lang/Object;"),
+            name = "invokeSetSemanticsEnabled",
+            parameters = listOf("Ljava/lang/Object;", "Z"),
             returnType = "V"
         ).method.addInstructions(
             0,
             """
                 check-cast p0, $FLUTTER_JNI_CLASS
-                const/4 v0, 0x1
-                invoke-virtual { p0, v0 }, $FLUTTER_JNI_CLASS->setSemanticsEnabled(Z)V
+                invoke-virtual { p0, p1 }, $FLUTTER_JNI_CLASS->setSemanticsEnabled(Z)V
                 return-void
             """
         )
