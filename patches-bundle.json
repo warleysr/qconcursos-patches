@@ -1,6 +1,6 @@
 {
-  "created_at": "2026-12-22T13:10:00",
-  "description": "### Bug Fixes\n\n- Fixed `VerifyError` crash on startup in `QconcursosBridge.enableSemantics` caused by writing `v0` in a 0-local-register method (now delegates to `invokeSetSemanticsEnabled(Object, boolean)` using only `p0`/`p1`).\n\n### Supported versions\n\n- QConcursos `2.15.15` (`com.qconcursos.QCX`)",
-  "download_url": "https://github.com/warleysr/qconcursos-patches/releases/download/v1.0.1/patches-1.0.1.mpp",
-  "version": "1.0.1"
+  "created_at": "2026-12-22T13:16:00",
+  "description": "### Bug Fixes\n\n- Fixed `ClassCastException` (`WriteLock cannot be cast to FlutterJNI`) caused by R8 reusing `p0` before `return-void` in `FlutterJNI.attachToNative()`. All `p0` captures now run strictly at instruction index 0, and return hooks use 0-argument static calls.\n\n### Supported versions\n\n- QConcursos `2.15.15` (`com.qconcursos.QCX`)",
+  "download_url": "https://github.com/warleysr/qconcursos-patches/releases/download/v1.0.2/patches-1.0.2.mpp",
+  "version": "1.0.2"
 }

@@ -35,6 +35,8 @@ public final class QconcursosBridge {
     private static final RandomQuestionNavigator RANDOM_NAVIGATOR = new RandomQuestionNavigator();
 
     private static WeakReference<Activity> activityRef = new WeakReference<>(null);
+    private static WeakReference<Object> flutterJniRef = new WeakReference<>(null);
+    private static WeakReference<AccessibilityNodeProvider> pendingBridgeRef = new WeakReference<>(null);
     private static WeakReference<AccessibilityNodeProvider> bridgeRef = new WeakReference<>(null);
     private static WeakReference<Map<?, ?>> semanticsTreeRef = new WeakReference<>(null);
 
@@ -84,11 +86,24 @@ public final class QconcursosBridge {
     }
 
     /**
-     * Called from FlutterJNI.attachToNative() to force Semantics enabled.
+     * Called at index 0 of FlutterJNI.attachToNative() where p0 is guaranteed to be this.
      */
-    public static void enableSemantics(Object flutterJni) {
+    public static void registerFlutterJni(Object flutterJni) {
         if (flutterJni != null) {
-            invokeSetSemanticsEnabled(flutterJni, true);
+            flutterJniRef = new WeakReference<>(flutterJni);
+        }
+    }
+
+    /**
+     * Called before return-void of FlutterJNI.attachToNative() with 0 args (immune to R8 p0 reuse).
+     */
+    public static void enableRegisteredSemantics() {
+        Object jni = flutterJniRef.get();
+        if (jni != null) {
+            try {
+                invokeSetSemanticsEnabled(jni, true);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -108,14 +123,27 @@ public final class QconcursosBridge {
     }
 
     /**
-     * Called at the end of Flutter's AccessibilityBridge.updateSemantics(...).
+     * Called at index 0 of AccessibilityBridge.updateSemantics(...) where p0 is guaranteed to be this.
      */
-    public static void onAccessibilityBridgeUpdated(AccessibilityNodeProvider bridge) {
+    public static void onAccessibilityBridgeBegin(AccessibilityNodeProvider bridge) {
+        if (bridge != null) {
+            pendingBridgeRef = new WeakReference<>(bridge);
+        }
+    }
+
+    /**
+     * Called before return-void of AccessibilityBridge.updateSemantics(...) with 0 args.
+     */
+    public static void onAccessibilityBridgeEnd() {
+        AccessibilityNodeProvider bridge = pendingBridgeRef.get();
         if (bridge == null) {
             return;
         }
-        Map<?, ?> tree = extractSemanticsTree(bridge);
-        onSemanticsUpdated(bridge, tree);
+        try {
+            Map<?, ?> tree = extractSemanticsTree(bridge);
+            onSemanticsUpdated(bridge, tree);
+        } catch (Throwable ignored) {
+        }
     }
 
     /**

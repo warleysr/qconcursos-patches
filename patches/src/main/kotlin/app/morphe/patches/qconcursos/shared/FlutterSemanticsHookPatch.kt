@@ -61,6 +61,8 @@ internal val flutterSemanticsHookPatch = bytecodePatch(
         )
 
         // 4. Keep Flutter semantics enabled whenever FlutterJNI attaches or toggles semantics.
+        //    Capture p0 at index 0 (guaranteed to be 'this') and invoke 0-arg helper before
+        //    return-void so R8 register reuse of p0 can never cause a ClassCastException.
         FlutterJniSetSemanticsEnabledFingerprint.method.addInstruction(
             0,
             "const/4 p1, 0x1"
@@ -75,11 +77,15 @@ internal val flutterSemanticsHookPatch = bytecodePatch(
         for (idx in attachReturns) {
             attachMethod.addInstruction(
                 idx,
-                "invoke-static/range { p0 .. p0 }, $BRIDGE_EXTENSION_CLASS->enableSemantics(Ljava/lang/Object;)V"
+                "invoke-static {}, $BRIDGE_EXTENSION_CLASS->enableRegisteredSemantics()V"
             )
         }
+        attachMethod.addInstruction(
+            0,
+            "invoke-static/range { p0 .. p0 }, $BRIDGE_EXTENSION_CLASS->registerFlutterJni(Ljava/lang/Object;)V"
+        )
 
-        // 5. Hook AccessibilityBridge.updateSemantics(...) before every return-void.
+        // 5. Hook AccessibilityBridge.updateSemantics(...): capture p0 at index 0, notify before return-void.
         val updateMethod = AccessibilityBridgeUpdateSemanticsFingerprint.method
         val updateReturns = updateMethod.implementation!!.instructions
             .withIndex()
@@ -89,23 +95,19 @@ internal val flutterSemanticsHookPatch = bytecodePatch(
         for (idx in updateReturns) {
             updateMethod.addInstruction(
                 idx,
-                "invoke-static/range { p0 .. p0 }, $BRIDGE_EXTENSION_CLASS->onAccessibilityBridgeUpdated(Landroid/view/accessibility/AccessibilityNodeProvider;)V"
+                "invoke-static {}, $BRIDGE_EXTENSION_CLASS->onAccessibilityBridgeEnd()V"
             )
         }
+        updateMethod.addInstruction(
+            0,
+            "invoke-static/range { p0 .. p0 }, $BRIDGE_EXTENSION_CLASS->onAccessibilityBridgeBegin(Landroid/view/accessibility/AccessibilityNodeProvider;)V"
+        )
 
-        // 6. Hook MainActivity.onCreate and MainActivity.onDestroy.
-        val onCreateMethod = MainActivityOnCreateFingerprint.method
-        val onCreateReturns = onCreateMethod.implementation!!.instructions
-            .withIndex()
-            .filter { it.value.opcode == Opcode.RETURN_VOID }
-            .map { it.index }
-            .reversed()
-        for (idx in onCreateReturns) {
-            onCreateMethod.addInstruction(
-                idx,
-                "invoke-static/range { p0 .. p0 }, $BRIDGE_EXTENSION_CLASS->onActivityCreate(Landroid/app/Activity;)V"
-            )
-        }
+        // 6. Hook MainActivity.onCreate and MainActivity.onDestroy at index 0 (p0 is guaranteed to be 'this').
+        MainActivityOnCreateFingerprint.method.addInstruction(
+            0,
+            "invoke-static/range { p0 .. p0 }, $BRIDGE_EXTENSION_CLASS->onActivityCreate(Landroid/app/Activity;)V"
+        )
 
         MainActivityOnDestroyFingerprint.method.addInstruction(
             0,
