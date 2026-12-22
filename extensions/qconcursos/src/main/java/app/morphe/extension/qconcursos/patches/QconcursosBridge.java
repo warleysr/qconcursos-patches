@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -67,6 +68,8 @@ public final class QconcursosBridge {
         if (activity == null) {
             return;
         }
+        Log.i("QconcursosBridge", "onActivityCreate random=" + isRandomButtonEnabled()
+                + " anki=" + isAnkiButtonEnabled());
         activityRef = new WeakReference<>(activity);
         overlayBar = null;
         MAIN_HANDLER.post(new Runnable() {
@@ -75,6 +78,19 @@ public final class QconcursosBridge {
                 ensureOverlayAttached(activity);
             }
         });
+        // Re-assert semantics enabled after FlutterEngine & Dart isolate finish booting
+        MAIN_HANDLER.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                enableRegisteredSemantics();
+            }
+        }, 1500L);
+        MAIN_HANDLER.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                enableRegisteredSemantics();
+            }
+        }, 4000L);
     }
 
     public static void onActivityDestroy(Activity activity) {
@@ -99,10 +115,12 @@ public final class QconcursosBridge {
      */
     public static void enableRegisteredSemantics() {
         Object jni = flutterJniRef.get();
+        Log.i("QconcursosBridge", "enableRegisteredSemantics jni=" + (jni != null));
         if (jni != null) {
             try {
                 invokeSetSemanticsEnabled(jni, true);
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                Log.e("QconcursosBridge", "enableRegisteredSemantics error", t);
             }
         }
     }
@@ -125,7 +143,22 @@ public final class QconcursosBridge {
     /**
      * Called at index 0 of AccessibilityBridge.updateSemantics(...) where p0 is guaranteed to be this.
      */
+    private static boolean loggedFirstJniUpdate = false;
+
+    public static void onJniUpdateSemanticsCalled() {
+        if (!loggedFirstJniUpdate) {
+            loggedFirstJniUpdate = true;
+            Log.i("QconcursosBridge", "FlutterJNI.updateSemantics called from native!");
+        }
+    }
+
+    private static boolean loggedFirstBridgeBegin = false;
+
     public static void onAccessibilityBridgeBegin(AccessibilityNodeProvider bridge) {
+        if (!loggedFirstBridgeBegin) {
+            loggedFirstBridgeBegin = true;
+            Log.i("QconcursosBridge", "onAccessibilityBridgeBegin called! bridge=" + (bridge != null));
+        }
         if (bridge != null) {
             pendingBridgeRef = new WeakReference<>(bridge);
         }
@@ -142,7 +175,8 @@ public final class QconcursosBridge {
         try {
             Map<?, ?> tree = extractSemanticsTree(bridge);
             onSemanticsUpdated(bridge, tree);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            Log.e("QconcursosBridge", "onAccessibilityBridgeEnd error", t);
         }
     }
 

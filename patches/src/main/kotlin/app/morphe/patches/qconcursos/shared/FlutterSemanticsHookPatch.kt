@@ -60,12 +60,21 @@ internal val flutterSemanticsHookPatch = bytecodePatch(
             """
         )
 
-        // 4. Keep Flutter semantics enabled whenever FlutterJNI attaches or toggles semantics.
-        //    Capture p0 at index 0 (guaranteed to be 'this') and invoke 0-arg helper before
-        //    return-void so R8 register reuse of p0 can never cause a ClassCastException.
+        // 4. Keep Flutter semantics enabled AND keep AccessibilityBridge's delegate attached
+        //    even when TalkBack is disabled.
+        AccessibilityStateChangedFingerprint.method.addInstruction(
+            0,
+            "const/4 p1, 0x1"
+        )
+
         FlutterJniSetSemanticsEnabledFingerprint.method.addInstruction(
             0,
             "const/4 p1, 0x1"
+        )
+
+        FlutterJniUpdateSemanticsFingerprint.method.addInstruction(
+            0,
+            "invoke-static {}, $BRIDGE_EXTENSION_CLASS->onJniUpdateSemanticsCalled()V"
         )
 
         val attachMethod = FlutterJniAttachToNativeFingerprint.method
@@ -85,23 +94,39 @@ internal val flutterSemanticsHookPatch = bytecodePatch(
             "invoke-static/range { p0 .. p0 }, $BRIDGE_EXTENSION_CLASS->registerFlutterJni(Ljava/lang/Object;)V"
         )
 
-        // 5. Hook AccessibilityBridge.updateSemantics(...): capture p0 at index 0, notify before return-void.
-        val updateMethod = AccessibilityBridgeUpdateSemanticsFingerprint.method
-        val updateReturns = updateMethod.implementation!!.instructions
-            .withIndex()
-            .filter { it.value.opcode == Opcode.RETURN_VOID }
-            .map { it.index }
-            .reversed()
-        for (idx in updateReturns) {
-            updateMethod.addInstruction(
-                idx,
-                "invoke-static {}, $BRIDGE_EXTENSION_CLASS->onAccessibilityBridgeEnd()V"
-            )
-        }
-        updateMethod.addInstruction(
+        // 5. Hook AccessibilityBridge.updateSemantics(...) entry to capture bridge instance,
+        //    and hook right AFTER its invocation inside FlutterJNI.updateSemantics(...) so no
+        //    internal goto/early-return inside updateSemantics can ever skip our notification.
+        val updateBridgeMethod = AccessibilityBridgeUpdateSemanticsFingerprint.method
+        updateBridgeMethod.addInstruction(
             0,
             "invoke-static/range { p0 .. p0 }, $BRIDGE_EXTENSION_CLASS->onAccessibilityBridgeBegin(Landroid/view/accessibility/AccessibilityNodeProvider;)V"
         )
+
+        val jniUpdateMethod = FlutterJniUpdateSemanticsFingerprint.method
+        val callIdx = jniUpdateMethod.implementation!!.instructions.indexOfFirst { ins ->
+            ins.opcode == Opcode.INVOKE_VIRTUAL &&
+                ins is com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction &&
+                ins.reference.toString().contains(updateBridgeMethod.definingClass)
+        }
+        if (callIdx >= 0) {
+            jniUpdateMethod.addInstruction(
+                callIdx + 1,
+                "invoke-static {}, $BRIDGE_EXTENSION_CLASS->onAccessibilityBridgeEnd()V"
+            )
+        } else {
+            val jniReturns = jniUpdateMethod.implementation!!.instructions
+                .withIndex()
+                .filter { it.value.opcode == Opcode.RETURN_VOID }
+                .map { it.index }
+                .reversed()
+            for (idx in jniReturns) {
+                jniUpdateMethod.addInstruction(
+                    idx,
+                    "invoke-static {}, $BRIDGE_EXTENSION_CLASS->onAccessibilityBridgeEnd()V"
+                )
+            }
+        }
 
         // 6. Hook MainActivity.onCreate and MainActivity.onDestroy at index 0 (p0 is guaranteed to be 'this').
         MainActivityOnCreateFingerprint.method.addInstruction(

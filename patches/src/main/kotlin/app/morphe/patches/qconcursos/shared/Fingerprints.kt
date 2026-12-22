@@ -9,6 +9,7 @@ package app.morphe.patches.qconcursos.shared
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.fieldAccess
+import app.morphe.patcher.methodCall
 import com.android.tools.smali.dexlib2.Opcode
 
 internal const val MAIN_ACTIVITY_CLASS = "Lcom/qconcursos/qcx/MainActivity;"
@@ -46,6 +47,13 @@ internal object FlutterJniSetSemanticsEnabledFingerprint : Fingerprint(
     returnType = "V"
 )
 
+internal object FlutterJniUpdateSemanticsFingerprint : Fingerprint(
+    definingClass = FLUTTER_JNI_CLASS,
+    name = "updateSemantics",
+    parameters = listOf("Ljava/nio/ByteBuffer;", "[Ljava/lang/String;", "[Ljava/nio/ByteBuffer;"),
+    returnType = "V"
+)
+
 /**
  * Matches Flutter's AccessibilityBridge.updateSemantics(ByteBuffer, String[], ByteBuffer[]),
  * even when obfuscated by R8 (e.g. Lio/flutter/view/a;->p).
@@ -74,5 +82,30 @@ internal object AccessibilityBridgeCreateNodeInfoFingerprint : Fingerprint(
     ),
     custom = { _, classDef ->
         classDef.superclass == "Landroid/view/accessibility/AccessibilityNodeProvider;"
+    }
+)
+
+/**
+ * Matches Flutter AccessibilityBridge's AccessibilityStateChangeListener.onAccessibilityStateChanged(boolean).
+ * When TalkBack is off, Flutter calls this with false, which nulls out FlutterJNI.accessibilityDelegate
+ * and prevents AccessibilityBridge.updateSemantics(...) from ever being invoked.
+ */
+internal object AccessibilityStateChangedFingerprint : Fingerprint(
+    name = "onAccessibilityStateChanged",
+    parameters = listOf("Z"),
+    returnType = "V",
+    filters = listOf(
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            definingClass = FLUTTER_JNI_CLASS,
+            name = "setSemanticsEnabled",
+            parameters = listOf("Z"),
+            returnType = "V"
+        )
+    ),
+    custom = { _, classDef ->
+        classDef.interfaces.contains(
+            "Landroid/view/accessibility/AccessibilityManager\$AccessibilityStateChangeListener;"
+        )
     }
 )

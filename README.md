@@ -14,8 +14,9 @@ Custom [Morphe](https://morphe.software) patches for QConcursos (`com.qconcursos
 ### 2. Send question to AnkiDroid
 - Adds a floating **`Anki`** button on the question resolution screen.
 - Extracts the current question's metadata (`id`, `materia`, `ano`, `banca`, `orgao`, `enunciado`, `alternativas`, `gabarito`, `url`) from Flutter's live Semantics tree — and enriches it with full HTML / `Texto associado` / `assunto` / `gabarito` from `qc.db` when available (zero extra requests).
-- Formats the card using the `tec-tools` HTML template (configurable via `frontTemplate`, `backTemplate`, and `ankiPackage` patch options).
-- Opens **AnkiDroid** pre-filled via `Intent.ACTION_SEND` (`com.ichi2.anki`, `EXTRA_SUBJECT` = Front, `EXTRA_TEXT` = Back), with chooser fallback for parallel AnkiDroid builds.
+- Requires the official answer (`gabarito`) before adding (blocks export if the question hasn't been resolved yet).
+- Formats the card using the `tec-tools` HTML template (configurable via `ankiDeck`, `ankiModel`, `frontTemplate`, and `backTemplate` patch options; default deck: **`TEC-Tools`**).
+- Inserts cards directly via the **AnkiDroid ContentProvider API** (`content://com.ichi2.anki.flashcards/...` with `com.ichi2.anki.permission.READ_WRITE_DATABASE`).
 
 ## Supported Versions
 - QConcursos `2.15.15` (`com.qconcursos.QCX`, minSdk 24)

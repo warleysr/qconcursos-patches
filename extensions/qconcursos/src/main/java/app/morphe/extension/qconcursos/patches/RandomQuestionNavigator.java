@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
 import android.widget.Toast;
@@ -157,6 +158,7 @@ public final class RandomQuestionNavigator {
         SemanticsSnapshot.Node editable = snap.findEditableNode();
         if (!textFilled) {
             if (editable != null) {
+                Log.i("QconcursosBridge", "RandomNav: filling editable id=" + editable.id + " with " + targetIndex);
                 bridge.performAction(editable.id, AccessibilityNodeInfo.ACTION_FOCUS, null);
                 Bundle args = new Bundle();
                 args.putCharSequence(
@@ -173,6 +175,7 @@ public final class RandomQuestionNavigator {
         // Text was filled on previous tick — now click confirm button
         SemanticsSnapshot.Node confirmBtn = snap.findConfirmJumpButton(editable);
         if (confirmBtn != null) {
+            Log.i("QconcursosBridge", "RandomNav: clicking confirm id=" + confirmBtn.id + " text=" + confirmBtn.text);
             bridge.performAction(confirmBtn.id, AccessibilityNodeInfo.ACTION_CLICK, null);
             navigating = false;
             return;

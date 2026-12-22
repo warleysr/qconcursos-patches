@@ -37,7 +37,26 @@ internal class QconcursosPatchesTest {
                         println("Applied: ${result.patch.name ?: result.patch.description}")
                     }
                 }
-                patcher.get()
+                val result = patcher.get()
+                val outDir = System.getenv("QCONCURSOS_OUT_DIR")
+                if (!outDir.isNullOrBlank()) {
+                    val dir = File(outDir).canonicalFile
+                    dir.mkdirs()
+                    for (dex in result.dexFiles) {
+                        val target = File(dir, dex.name)
+                        dex.stream.use { inputStream ->
+                            target.outputStream().use { outputStream ->
+                                inputStream.copyTo(outputStream)
+                            }
+                        }
+                        println("Wrote patched dex: ${target.name} (${target.length()} bytes)")
+                    }
+                    result.resources?.resourcesApk?.let { resApk ->
+                        val targetRes = File(dir, "resources.apk")
+                        resApk.copyTo(targetRes, overwrite = true)
+                        println("Wrote patched resources.apk (${targetRes.length()} bytes)")
+                    }
+                }
             }
         } finally {
             workspace.deleteRecursively()

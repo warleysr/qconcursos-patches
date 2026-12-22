@@ -23,6 +23,10 @@ public final class SemanticsSnapshot {
             Pattern.compile("Quest[aã]o\\s+Q(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern COUNTER_PATTERN =
             Pattern.compile("\\b(\\d+)\\s+de\\s+(\\d+)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DE_TOTAL_PATTERN =
+            Pattern.compile("^de\\s+(\\d+)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PURE_NUMBER_PATTERN =
+            Pattern.compile("^0*(\\d{1,5})$");
     private static final Pattern YEAR_PATTERN =
             Pattern.compile("Ano:\\s*(\\d{4})", Pattern.CASE_INSENSITIVE);
     private static final Pattern BANCA_PATTERN =
@@ -298,6 +302,27 @@ public final class SemanticsSnapshot {
                 continue;
             }
 
+            // Handle split counter nodes: "01" and "de 71" as separate Text widgets on the same row
+            Matcher dtm = DE_TOTAL_PATTERN.matcher(txt);
+            if (dtm.matches() && data.totalCount < 0) {
+                try {
+                    data.totalCount = Integer.parseInt(dtm.group(1));
+                    for (Node prev : nodes) {
+                        if (prev == n) continue;
+                        if (Math.abs(prev.bounds.top - n.bounds.top) <= 80
+                                && prev.bounds.left <= n.bounds.left) {
+                            Matcher pm = PURE_NUMBER_PATTERN.matcher(prev.text.trim());
+                            if (pm.matches()) {
+                                data.currentIndex = Integer.parseInt(pm.group(1));
+                                break;
+                            }
+                        }
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+                continue;
+            }
+
             Matcher ym = YEAR_PATTERN.matcher(txt);
             if (ym.find()) {
                 data.ano = ym.group(1).trim();
@@ -364,6 +389,8 @@ public final class SemanticsSnapshot {
             // Skip header/nav/chrome nodes
             if (QUESTION_ID_PATTERN.matcher(txt).find()
                     || COUNTER_PATTERN.matcher(txt).find()
+                    || DE_TOTAL_PATTERN.matcher(txt).matches()
+                    || (PURE_NUMBER_PATTERN.matcher(txt).matches() && n.bounds.top < metaBottom)
                     || YEAR_PATTERN.matcher(txt).find()
                     || BANCA_PATTERN.matcher(txt).find()
                     || ORGAO_PATTERN.matcher(txt).find()
@@ -438,7 +465,7 @@ public final class SemanticsSnapshot {
 
     private static String extractGabaritoFromText(String txt) {
         Pattern p = Pattern.compile(
-                "(?:gabarito|resposta correta)[:\\s-]*([A-E]|Certo|Errado)",
+                "(?:gabarito|resposta correta|alternativa correta)[^A-Za-z0-9]{0,6}(?:(?:a\\s+)?letra\\s+)?([A-E]\\b|Certo|Errado)",
                 Pattern.CASE_INSENSITIVE
         );
         Matcher m = p.matcher(txt);

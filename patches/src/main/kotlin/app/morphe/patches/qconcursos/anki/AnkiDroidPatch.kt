@@ -10,14 +10,20 @@ package app.morphe.patches.qconcursos.anki
 import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.patch.resourcePatch
 import app.morphe.patcher.patch.stringOption
 import app.morphe.patches.qconcursos.shared.ANKI_EXPORTER_EXTENSION_CLASS
 import app.morphe.patches.qconcursos.shared.BRIDGE_EXTENSION_CLASS
 import app.morphe.patches.qconcursos.shared.Constants.COMPATIBILITY_QCONCURSOS
 import app.morphe.patches.qconcursos.shared.flutterSemanticsHookPatch
 import app.morphe.util.returnEarly
+import org.w3c.dom.Element
 
-private const val DEFAULT_ANKI_PACKAGE = "com.ichi2.anki"
+private const val ANKI_PERMISSION = "com.ichi2.anki.permission.READ_WRITE_DATABASE"
+private const val ANKI_PACKAGE = "com.ichi2.anki"
+
+private const val DEFAULT_DECK = "TEC-Tools"
+private const val DEFAULT_MODEL = "Básico"
 
 private const val DEFAULT_FRONT_TEMPLATE =
     "<h3>{{materia}}</h3>\n" +
@@ -33,20 +39,75 @@ private const val DEFAULT_BACK_TEMPLATE =
         "<hr>\n" +
         "<p><small><a href=\"{{url}}\">Ver no QConcursos</a></small></p>"
 
+internal val ankiDroidManifestPatch = resourcePatch(
+    description = "Adds AnkiDroid READ_WRITE_DATABASE permission and package query to AndroidManifest.xml."
+) {
+    execute {
+        document("AndroidManifest.xml").use { document ->
+            val manifest = document.documentElement
+
+            val perms = manifest.getElementsByTagName("uses-permission")
+            var hasPerm = false
+            for (i in 0 until perms.length) {
+                val el = perms.item(i) as? Element ?: continue
+                if (el.getAttribute("android:name") == ANKI_PERMISSION) {
+                    hasPerm = true
+                    break
+                }
+            }
+            if (!hasPerm) {
+                val permEl = document.createElement("uses-permission")
+                permEl.setAttribute("android:name", ANKI_PERMISSION)
+                manifest.appendChild(permEl)
+            }
+
+            val queriesList = manifest.getElementsByTagName("queries")
+            val queriesEl: Element = if (queriesList.length > 0) {
+                queriesList.item(0) as Element
+            } else {
+                document.createElement("queries").also { manifest.appendChild(it) }
+            }
+
+            val pkgs = queriesEl.getElementsByTagName("package")
+            var hasAnkiPkg = false
+            for (i in 0 until pkgs.length) {
+                val el = pkgs.item(i) as? Element ?: continue
+                if (el.getAttribute("android:name") == ANKI_PACKAGE) {
+                    hasAnkiPkg = true
+                    break
+                }
+            }
+            if (!hasAnkiPkg) {
+                val pkgEl = document.createElement("package")
+                pkgEl.setAttribute("android:name", ANKI_PACKAGE)
+                queriesEl.appendChild(pkgEl)
+            }
+        }
+    }
+}
+
 @Suppress("unused")
 val ankiDroidPatch = bytecodePatch(
     name = "Send question to AnkiDroid",
-    description = "Adds a button on the question resolution screen to export the current question to AnkiDroid using Android Intents (tec-tools style)."
+    description = "Adds a button on the question resolution screen to add the current question directly to AnkiDroid via the AnkiDroid ContentProvider API (tec-tools style)."
 ) {
     compatibleWith(COMPATIBILITY_QCONCURSOS)
 
-    dependsOn(flutterSemanticsHookPatch)
+    dependsOn(flutterSemanticsHookPatch, ankiDroidManifestPatch)
 
-    val ankiPackage by stringOption(
-        key = "ankiPackage",
-        default = DEFAULT_ANKI_PACKAGE,
-        title = "AnkiDroid package name",
-        description = "Target Android package for AnkiDroid intents (e.g. com.ichi2.anki or com.ichi2.anki.A).",
+    val ankiDeck by stringOption(
+        key = "ankiDeck",
+        default = DEFAULT_DECK,
+        title = "AnkiDroid deck name",
+        description = "Target deck name in AnkiDroid (default: TEC-Tools).",
+        required = false
+    )
+
+    val ankiModel by stringOption(
+        key = "ankiModel",
+        default = DEFAULT_MODEL,
+        title = "AnkiDroid note type (model)",
+        description = "Target note model name in AnkiDroid (e.g. Básico or Basic).",
         required = false
     )
 
@@ -73,16 +134,31 @@ val ankiDroidPatch = bytecodePatch(
             returnType = "Z"
         ).method.returnEarly(true)
 
-        val configuredPkg = ankiPackage?.trim().orEmpty()
-        if (configuredPkg.isNotEmpty() && configuredPkg != DEFAULT_ANKI_PACKAGE) {
+        val configuredDeck = ankiDeck?.trim().orEmpty()
+        if (configuredDeck.isNotEmpty() && configuredDeck != DEFAULT_DECK) {
             Fingerprint(
                 definingClass = ANKI_EXPORTER_EXTENSION_CLASS,
-                name = "getAnkiPackage",
+                name = "getAnkiDeck",
                 returnType = "Ljava/lang/String;"
             ).method.addInstructions(
                 0,
                 """
-                    const-string v0, "${escapeSmaliString(configuredPkg)}"
+                    const-string v0, "${escapeSmaliString(configuredDeck)}"
+                    return-object v0
+                """
+            )
+        }
+
+        val configuredModel = ankiModel?.trim().orEmpty()
+        if (configuredModel.isNotEmpty() && configuredModel != DEFAULT_MODEL) {
+            Fingerprint(
+                definingClass = ANKI_EXPORTER_EXTENSION_CLASS,
+                name = "getAnkiModel",
+                returnType = "Ljava/lang/String;"
+            ).method.addInstructions(
+                0,
+                """
+                    const-string v0, "${escapeSmaliString(configuredModel)}"
                     return-object v0
                 """
             )

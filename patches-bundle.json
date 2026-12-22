@@ -1,6 +1,6 @@
 {
-  "created_at": "2026-12-22T13:16:00",
-  "description": "### Bug Fixes\n\n- Fixed `ClassCastException` (`WriteLock cannot be cast to FlutterJNI`) caused by R8 reusing `p0` before `return-void` in `FlutterJNI.attachToNative()`. All `p0` captures now run strictly at instruction index 0, and return hooks use 0-argument static calls.\n\n### Supported versions\n\n- QConcursos `2.15.15` (`com.qconcursos.QCX`)",
-  "download_url": "https://github.com/warleysr/qconcursos-patches/releases/download/v1.0.2/patches-1.0.2.mpp",
-  "version": "1.0.2"
+  "created_at": "2026-12-22T14:00:00",
+  "description": "### Changes\n\n- Fixed Flutter Semantics activation when TalkBack is disabled (`AccessibilityStateChangeListener`, delayed `FlutterJNI.setSemanticsEnabled`, and post-call hook in `FlutterJNI.updateSemantics`).\n- Fixed notebook counter parsing when `01` and `de 71` are rendered in separate Flutter `Text` widgets.\n- Switched AnkiDroid integration from Intents to the native **AnkiDroid ContentProvider API** (`content://com.ichi2.anki.flashcards/...` + `READ_WRITE_DATABASE` manifest permission), targeting deck **`TEC-Tools`** by default.\n- Blocked sending a question to AnkiDroid when the official answer (`gabarito`) is still pending (requires resolving the question first).\n\n### Supported versions\n\n- QConcursos `2.15.15` (`com.qconcursos.QCX`)",
+  "download_url": "https://github.com/warleysr/qconcursos-patches/releases/download/v1.0.3/patches-1.0.3.mpp",
+  "version": "1.0.3"
 }
