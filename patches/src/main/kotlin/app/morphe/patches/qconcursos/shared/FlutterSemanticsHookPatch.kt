@@ -1,0 +1,115 @@
+/*
+ * Copyright 2026 Morphe.
+ * https://github.com/MorpheApp/morphe-patches
+ *
+ * See the included NOTICE file for GPLv3 Section 7 terms that apply to this code.
+ */
+
+package app.morphe.patches.qconcursos.shared
+
+import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
+import app.morphe.patcher.patch.bytecodePatch
+import com.android.tools.smali.dexlib2.Opcode
+
+/**
+ * Shared internal patch that hooks QConcursos's Flutter MainActivity, FlutterJNI,
+ * and AccessibilityBridge so feature patches can read live screen semantics and attach
+ * native overlay controls without extra network requests.
+ */
+internal val flutterSemanticsHookPatch = bytecodePatch(
+    description = "Hooks Flutter MainActivity and AccessibilityBridge for QConcursos patches."
+) {
+    extendWith("extensions/qconcursos.mpe")
+
+    execute {
+        // 1. Resolve AccessibilityBridge class & flutterSemanticsTree HashMap field.
+        val bridgeClass = AccessibilityBridgeCreateNodeInfoFingerprint.classDef.type
+        val semanticsTreeField =
+            AccessibilityBridgeCreateNodeInfoFingerprint.instructionMatches[0].getFieldAccessed()
+
+        // 2. Patch QconcursosBridge.extractSemanticsTree(AccessibilityNodeProvider) -> Map.
+        Fingerprint(
+            definingClass = BRIDGE_EXTENSION_CLASS,
+            name = "extractSemanticsTree",
+            parameters = listOf("Landroid/view/accessibility/AccessibilityNodeProvider;"),
+            returnType = "Ljava/util/Map;"
+        ).method.addInstructions(
+            0,
+            """
+                check-cast p0, $bridgeClass
+                iget-object p0, p0, $semanticsTreeField
+                return-object p0
+            """
+        )
+
+        // 3. Patch QconcursosBridge.enableSemantics(Object) to invoke FlutterJNI.setSemanticsEnabled(true).
+        Fingerprint(
+            definingClass = BRIDGE_EXTENSION_CLASS,
+            name = "enableSemantics",
+            parameters = listOf("Ljava/lang/Object;"),
+            returnType = "V"
+        ).method.addInstructions(
+            0,
+            """
+                check-cast p0, $FLUTTER_JNI_CLASS
+                const/4 v0, 0x1
+                invoke-virtual { p0, v0 }, $FLUTTER_JNI_CLASS->setSemanticsEnabled(Z)V
+                return-void
+            """
+        )
+
+        // 4. Keep Flutter semantics enabled whenever FlutterJNI attaches or toggles semantics.
+        FlutterJniSetSemanticsEnabledFingerprint.method.addInstruction(
+            0,
+            "const/4 p1, 0x1"
+        )
+
+        val attachMethod = FlutterJniAttachToNativeFingerprint.method
+        val attachReturns = attachMethod.implementation!!.instructions
+            .withIndex()
+            .filter { it.value.opcode == Opcode.RETURN_VOID }
+            .map { it.index }
+            .reversed()
+        for (idx in attachReturns) {
+            attachMethod.addInstruction(
+                idx,
+                "invoke-static/range { p0 .. p0 }, $BRIDGE_EXTENSION_CLASS->enableSemantics(Ljava/lang/Object;)V"
+            )
+        }
+
+        // 5. Hook AccessibilityBridge.updateSemantics(...) before every return-void.
+        val updateMethod = AccessibilityBridgeUpdateSemanticsFingerprint.method
+        val updateReturns = updateMethod.implementation!!.instructions
+            .withIndex()
+            .filter { it.value.opcode == Opcode.RETURN_VOID }
+            .map { it.index }
+            .reversed()
+        for (idx in updateReturns) {
+            updateMethod.addInstruction(
+                idx,
+                "invoke-static/range { p0 .. p0 }, $BRIDGE_EXTENSION_CLASS->onAccessibilityBridgeUpdated(Landroid/view/accessibility/AccessibilityNodeProvider;)V"
+            )
+        }
+
+        // 6. Hook MainActivity.onCreate and MainActivity.onDestroy.
+        val onCreateMethod = MainActivityOnCreateFingerprint.method
+        val onCreateReturns = onCreateMethod.implementation!!.instructions
+            .withIndex()
+            .filter { it.value.opcode == Opcode.RETURN_VOID }
+            .map { it.index }
+            .reversed()
+        for (idx in onCreateReturns) {
+            onCreateMethod.addInstruction(
+                idx,
+                "invoke-static/range { p0 .. p0 }, $BRIDGE_EXTENSION_CLASS->onActivityCreate(Landroid/app/Activity;)V"
+            )
+        }
+
+        MainActivityOnDestroyFingerprint.method.addInstruction(
+            0,
+            "invoke-static/range { p0 .. p0 }, $BRIDGE_EXTENSION_CLASS->onActivityDestroy(Landroid/app/Activity;)V"
+        )
+    }
+}
