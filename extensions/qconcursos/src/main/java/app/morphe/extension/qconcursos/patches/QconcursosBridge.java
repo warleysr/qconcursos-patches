@@ -46,6 +46,10 @@ public final class QconcursosBridge {
     private static SemanticsSnapshot.QuestionData lastQuestionData;
     private static boolean pendingRefresh = false;
     private static long lastRefreshAt = 0L;
+    private static long lastVisualProbeQuestionId = -1L;
+    private static long lastVisualProbeAt = 0L;
+    private static volatile boolean visualProbeInFlight = false;
+    private static int appliedOverlayBottomMargin = -1;
 
     private QconcursosBridge() {
     }
@@ -72,6 +76,7 @@ public final class QconcursosBridge {
                 + " anki=" + isAnkiButtonEnabled());
         activityRef = new WeakReference<>(activity);
         overlayBar = null;
+        appliedOverlayBottomMargin = -1;
         MAIN_HANDLER.post(new Runnable() {
             @Override
             public void run() {
@@ -98,6 +103,7 @@ public final class QconcursosBridge {
         if (current == activity) {
             activityRef.clear();
             overlayBar = null;
+            appliedOverlayBottomMargin = -1;
         }
     }
 
@@ -259,9 +265,82 @@ public final class QconcursosBridge {
 
         if (onQuestionScreen) {
             SemanticsSnapshot.QuestionData data = snapshot.extractQuestionData();
+            VisualGabaritoDetector.applyCached(data);
             lastQuestionData = data;
+            updateOverlayPosition(activity, data);
             RANDOM_NAVIGATOR.onQuestionObserved(activity, data);
+            maybeScheduleVisualProbe(activity, data);
         }
+    }
+
+    private static void updateOverlayPosition(Activity activity, SemanticsSnapshot.QuestionData data) {
+        if (overlayBar == null || data == null || data.bottomNavTop <= 0) {
+            return;
+        }
+        View decor = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+        if (decor == null || decor.getHeight() <= 0) {
+            return;
+        }
+        int decorHeight = decor.getHeight();
+        int desired = decorHeight - data.bottomNavTop + dp(activity, 20);
+        int minMargin = dp(activity, 108);
+        int maxMargin = Math.max(minMargin, decorHeight / 3);
+        int clamped = Math.max(minMargin, Math.min(desired, maxMargin));
+        if (Math.abs(clamped - appliedOverlayBottomMargin) >= dp(activity, 4)) {
+            ViewGroup.LayoutParams lp = overlayBar.getLayoutParams();
+            if (lp instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) lp;
+                flp.bottomMargin = clamped;
+                overlayBar.setLayoutParams(flp);
+                appliedOverlayBottomMargin = clamped;
+            }
+        }
+    }
+
+    private static void maybeScheduleVisualProbe(final Activity activity, final SemanticsSnapshot.QuestionData data) {
+        if (activity == null || data == null || data.questionId <= 0) {
+            return;
+        }
+        if (RANDOM_NAVIGATOR.isNavigating() || visualProbeInFlight) {
+            return;
+        }
+        if (!VisualGabaritoDetector.isGabaritoPending(data.gabarito)
+                || VisualGabaritoDetector.hasCachedGabarito(data.questionId)) {
+            return;
+        }
+        if (data.alternatives.isEmpty() && data.bodyCandidates.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (data.questionId == lastVisualProbeQuestionId && (now - lastVisualProbeAt) < 1200L) {
+            return;
+        }
+        lastVisualProbeQuestionId = data.questionId;
+        lastVisualProbeAt = now;
+        visualProbeInFlight = true;
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    boolean detected = VisualGabaritoDetector.detectFromScreenSync(activity, data);
+                    if (detected || data.isResolved) {
+                        MAIN_HANDLER.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                Activity cur = activityRef.get();
+                                if (cur != null && !cur.isFinishing()) {
+                                    RANDOM_NAVIGATOR.onQuestionObserved(cur, data);
+                                }
+                            }
+                        });
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    visualProbeInFlight = false;
+                }
+            }
+        }, "QConcursosVisualProbe").start();
     }
 
     private static void ensureOverlayAttached(final Activity activity) {
@@ -326,8 +405,9 @@ public final class QconcursosBridge {
                 Gravity.BOTTOM | Gravity.END
         );
         // Sit neatly above the "< Anterior | Ir para questão | Próximo >" bottom bar
-        params.bottomMargin = dp(activity, 92);
+        params.bottomMargin = dp(activity, 108);
         params.rightMargin = dp(activity, 14);
+        appliedOverlayBottomMargin = params.bottomMargin;
 
         root.addView(bar, params);
         overlayBar = bar;

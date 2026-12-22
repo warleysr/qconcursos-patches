@@ -33,8 +33,14 @@ public final class SemanticsSnapshot {
             Pattern.compile("Banca:\\s*([^\\n]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ORGAO_PATTERN =
             Pattern.compile("[OÓ]rg[aã]o:\\s*([^\\n]+)", Pattern.CASE_INSENSITIVE);
-    private static final Pattern ALT_LINE_PATTERN =
-            Pattern.compile("^([A-E])\\s+(.+)$", Pattern.DOTALL);
+    private static final Pattern ALT_NEWLINE_PATTERN =
+            Pattern.compile("^([A-E])\\s*[\\r\\n]+\\s*(.+)$", Pattern.DOTALL);
+    private static final Pattern ALT_PAREN_PATTERN =
+            Pattern.compile("^([A-E])\\)\\s*(.+)$", Pattern.DOTALL);
+    private static final Pattern CERTO_PATTERN =
+            Pattern.compile("^(?:C[\\s\\)\\.\\-]+)?Certo$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ERRADO_PATTERN =
+            Pattern.compile("^(?:E[\\s\\)\\.\\-]+)?Errado$", Pattern.CASE_INSENSITIVE);
 
     public static final class Node {
         public final int id;
@@ -59,6 +65,25 @@ public final class SemanticsSnapshot {
         }
     }
 
+    public static final class AlternativeItem {
+        public String letter; // "A".."E" (or "C"/"E" for Certo/Errado), may be "" until inferred
+        public String label;  // Gabarito display value: "A".."E" or "Certo"/"Errado"
+        public final String text;
+        public final Rect bounds;
+        public final boolean explicitLetter;
+        public final boolean isTrueFalse;
+
+        public AlternativeItem(String letter, String label, String text, Rect bounds,
+                               boolean explicitLetter, boolean isTrueFalse) {
+            this.letter = letter != null ? letter : "";
+            this.label = label != null ? label : this.letter;
+            this.text = text != null ? text : "";
+            this.bounds = new Rect(bounds);
+            this.explicitLetter = explicitLetter;
+            this.isTrueFalse = isTrueFalse;
+        }
+    }
+
     public static final class QuestionData {
         public long questionId = -1L;
         public String displayId = "";
@@ -77,6 +102,14 @@ public final class SemanticsSnapshot {
         public String gabaritoTexto = "";
         public String url = "";
         public boolean isResolved = false;
+
+        public final List<AlternativeItem> alternatives = new ArrayList<>();
+        public final List<Node> bodyCandidates = new ArrayList<>();
+        public final List<Node> enunciadoNodes = new ArrayList<>();
+        public int metaBottom = 0;
+        public int resolverTop = Integer.MAX_VALUE;
+        public int bottomNavTop = -1;
+        public boolean enrichedFromLocalDb = false;
     }
 
     public final List<Node> nodes;
@@ -268,6 +301,7 @@ public final class SemanticsSnapshot {
         int headerBottom = 0;
         int resolverTop = Integer.MAX_VALUE;
         int metaBottom = 0;
+        int bottomNavTop = Integer.MAX_VALUE;
 
         // First pass: extract header, counter, metadata, and layout landmarks
         for (Node n : nodes) {
@@ -344,8 +378,14 @@ public final class SemanticsSnapshot {
             }
 
             String lower = txt.toLowerCase(Locale.ROOT);
-            if (lower.equals("resolver") || lower.contains("ir para quest") || lower.equals("anterior")) {
+            if (lower.equals("resolver") || lower.contains("ir para quest")
+                    || lower.equals("anterior") || lower.equals("próximo") || lower.equals("proximo")) {
                 resolverTop = Math.min(resolverTop, n.bounds.top);
+            }
+            if ((lower.contains("ir para quest") || lower.equals("anterior")
+                    || lower.equals("próximo") || lower.equals("proximo"))
+                    && n.bounds.top > 0) {
+                bottomNavTop = Math.min(bottomNavTop, n.bounds.top);
             }
 
             // Detect resolved state & gabarito text on screen
@@ -363,12 +403,17 @@ public final class SemanticsSnapshot {
             }
         }
 
-        // Second pass: materia (if separate node near header), enunciado, and alternatives
-        List<String> enunciadoParts = new ArrayList<>();
-        List<String> alternativesHtml = new ArrayList<>();
-        List<String> alternativesPlain = new ArrayList<>();
+        data.metaBottom = metaBottom;
+        data.resolverTop = resolverTop;
+        if (bottomNavTop < Integer.MAX_VALUE) {
+            data.bottomNavTop = bottomNavTop;
+        }
 
+        // Second pass: materia (if separate node near header), enunciado, and alternatives
         String pendingLetter = null;
+        Rect pendingBadgeBounds = null;
+        int minBodyTop = metaBottom > 0 ? metaBottom - 10 : headerBottom;
+
         for (Node n : nodes) {
             String txt = n.text.trim();
             if (txt.isEmpty()) {
@@ -410,57 +455,186 @@ public final class SemanticsSnapshot {
                 continue;
             }
 
-            // Single letter alternative badge ("A", "B", "C", "D", "E")
-            if (txt.length() == 1 && "ABCDE".indexOf(txt.charAt(0)) >= 0) {
-                pendingLetter = txt;
+            if (n.bounds.bottom <= minBodyTop) {
                 continue;
             }
 
-            // Alternative combined in one node ("C Certo" or "A Texto...")
-            Matcher am = ALT_LINE_PATTERN.matcher(txt);
-            if (am.matches() && (n.clickable || txt.length() < 400)) {
+            // True/False alternatives ("Certo" / "Errado", with or without C/E prefix — even when resolved & icon replaces badge)
+            if (CERTO_PATTERN.matcher(txt).matches()) {
+                Rect r = new Rect(n.bounds);
+                if (pendingBadgeBounds != null && "C".equals(pendingLetter)) {
+                    r.union(pendingBadgeBounds);
+                }
+                data.alternatives.add(new AlternativeItem("C", "Certo", "Certo", r, true, true));
+                pendingLetter = null;
+                pendingBadgeBounds = null;
+                continue;
+            }
+            if (ERRADO_PATTERN.matcher(txt).matches()) {
+                Rect r = new Rect(n.bounds);
+                if (pendingBadgeBounds != null && "E".equals(pendingLetter)) {
+                    r.union(pendingBadgeBounds);
+                }
+                data.alternatives.add(new AlternativeItem("E", "Errado", "Errado", r, true, true));
+                pendingLetter = null;
+                pendingBadgeBounds = null;
+                continue;
+            }
+
+            // Single letter alternative badge ("A", "B", "C", "D", "E")
+            if (txt.length() == 1 && "ABCDE".indexOf(txt.charAt(0)) >= 0) {
+                pendingLetter = txt;
+                pendingBadgeBounds = new Rect(n.bounds);
+                continue;
+            }
+
+            // Alternative combined in one node ("A\nTexto..." or "A) Texto...")
+            // Deliberately avoids matching plain "A publicação..." Portuguese sentences in enunciado.
+            Matcher am = ALT_NEWLINE_PATTERN.matcher(txt);
+            if (!am.matches()) {
+                am = ALT_PAREN_PATTERN.matcher(txt);
+            }
+            if (am.matches()) {
                 String letter = am.group(1);
                 String body = am.group(2).trim();
-                alternativesHtml.add("<p><strong>" + escapeHtml(letter) + ")</strong> " + escapeHtml(body) + "</p>");
-                alternativesPlain.add(letter + ") " + body);
+                boolean tf = body.equalsIgnoreCase("Certo") || body.equalsIgnoreCase("Errado");
+                String label = tf ? (body.equalsIgnoreCase("Certo") ? "Certo" : "Errado") : letter;
+                data.alternatives.add(new AlternativeItem(letter, label, body, n.bounds, true, tf));
                 pendingLetter = null;
+                pendingBadgeBounds = null;
                 continue;
             }
 
             // Alternative body immediately following a letter badge
             if (pendingLetter != null) {
-                alternativesHtml.add("<p><strong>" + escapeHtml(pendingLetter) + ")</strong> " + escapeHtml(txt) + "</p>");
-                alternativesPlain.add(pendingLetter + ") " + txt);
+                Rect r = new Rect(n.bounds);
+                if (pendingBadgeBounds != null) {
+                    r.union(pendingBadgeBounds);
+                }
+                boolean tf = txt.equalsIgnoreCase("Certo") || txt.equalsIgnoreCase("Errado");
+                String label = tf ? (txt.equalsIgnoreCase("Certo") ? "Certo" : "Errado") : pendingLetter;
+                data.alternatives.add(new AlternativeItem(pendingLetter, label, txt, r, true, tf));
                 pendingLetter = null;
+                pendingBadgeBounds = null;
                 continue;
             }
 
-            // Otherwise, if below metadata (or header), treat as enunciado
-            int minBodyTop = metaBottom > 0 ? metaBottom - 10 : headerBottom;
-            if (n.bounds.top >= minBodyTop && txt.length() >= 8) {
-                enunciadoParts.add(txt);
+            // Track as a body candidate (could be enunciado, or a resolved alternative whose letter badge was replaced by ✓/✗)
+            data.bodyCandidates.add(n);
+            if (txt.length() >= 8) {
+                data.enunciadoNodes.add(n);
             }
         }
 
-        if (!enunciadoParts.isEmpty()) {
+        rebuildTextFields(data);
+        return data;
+    }
+
+    /**
+     * Infers missing letters (A..E) for resolved alternatives whose badge was replaced by ✓/✗,
+     * sorts alternatives top-to-bottom, and rebuilds enunciado & alternatives HTML/plain strings.
+     */
+    public static void inferMissingLettersAndRebuild(QuestionData data) {
+        if (data == null) {
+            return;
+        }
+        if (!data.alternatives.isEmpty()) {
+            Collections.sort(data.alternatives, new Comparator<AlternativeItem>() {
+                @Override
+                public int compare(AlternativeItem a, AlternativeItem b) {
+                    return Integer.compare(a.bounds.top, b.bounds.top);
+                }
+            });
+
+            int n = data.alternatives.size();
+            for (int i = 0; i < n; i++) {
+                AlternativeItem item = data.alternatives.get(i);
+                if (item.isTrueFalse) {
+                    continue;
+                }
+                if (item.letter != null && !item.letter.isEmpty()) {
+                    continue;
+                }
+
+                // Find nearest preceding and following explicit A-E letters
+                int prevIdx = -1;
+                int prevOrd = -1;
+                for (int j = i - 1; j >= 0; j--) {
+                    AlternativeItem other = data.alternatives.get(j);
+                    if (other.explicitLetter && other.letter.length() == 1) {
+                        int ord = other.letter.charAt(0) - 'A';
+                        if (ord >= 0 && ord <= 4) {
+                            prevIdx = j;
+                            prevOrd = ord;
+                            break;
+                        }
+                    }
+                }
+
+                int nextIdx = -1;
+                int nextOrd = -1;
+                for (int j = i + 1; j < n; j++) {
+                    AlternativeItem other = data.alternatives.get(j);
+                    if (other.explicitLetter && other.letter.length() == 1) {
+                        int ord = other.letter.charAt(0) - 'A';
+                        if (ord >= 0 && ord <= 4) {
+                            nextIdx = j;
+                            nextOrd = ord;
+                            break;
+                        }
+                    }
+                }
+
+                int inferredOrd = -1;
+                if (prevIdx >= 0 && nextIdx >= 0 && (nextOrd - prevOrd) == (nextIdx - prevIdx)) {
+                    inferredOrd = prevOrd + (i - prevIdx);
+                } else if (prevIdx >= 0) {
+                    inferredOrd = prevOrd + (i - prevIdx);
+                } else if (nextIdx >= 0) {
+                    inferredOrd = nextOrd - (nextIdx - i);
+                } else {
+                    inferredOrd = i;
+                }
+
+                if (inferredOrd >= 0 && inferredOrd <= 4) {
+                    String inferred = String.valueOf((char) ('A' + inferredOrd));
+                    item.letter = inferred;
+                    item.label = inferred;
+                }
+            }
+        }
+        rebuildTextFields(data);
+    }
+
+    public static void rebuildTextFields(QuestionData data) {
+        if (data == null || data.enrichedFromLocalDb) {
+            return;
+        }
+        if (!data.enunciadoNodes.isEmpty()) {
             StringBuilder sb = new StringBuilder();
-            for (String part : enunciadoParts) {
-                sb.append("<p>").append(escapeHtml(part)).append("</p>\n");
+            for (Node part : data.enunciadoNodes) {
+                sb.append("<p>").append(escapeHtml(part.text.trim())).append("</p>\n");
             }
             data.enunciado = sb.toString().trim();
+        } else {
+            data.enunciado = "";
         }
-        if (!alternativesHtml.isEmpty()) {
+
+        if (!data.alternatives.isEmpty()) {
             StringBuilder sbHtml = new StringBuilder();
             StringBuilder sbPlain = new StringBuilder();
-            for (int i = 0; i < alternativesHtml.size(); i++) {
-                sbHtml.append(alternativesHtml.get(i)).append("\n");
-                sbPlain.append(alternativesPlain.get(i)).append("\n");
+            for (AlternativeItem alt : data.alternatives) {
+                String prefix = (alt.letter != null && !alt.letter.isEmpty()) ? alt.letter : "?";
+                sbHtml.append("<p><strong>")
+                        .append(escapeHtml(prefix))
+                        .append(")</strong> ")
+                        .append(escapeHtml(alt.text))
+                        .append("</p>\n");
+                sbPlain.append(prefix).append(") ").append(alt.text).append("\n");
             }
             data.alternativasHtml = sbHtml.toString().trim();
             data.alternativasCompletas = sbPlain.toString().trim();
         }
-
-        return data;
     }
 
     private static String extractGabaritoFromText(String txt) {

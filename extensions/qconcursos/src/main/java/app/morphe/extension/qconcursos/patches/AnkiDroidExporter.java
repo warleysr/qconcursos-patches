@@ -113,14 +113,24 @@ public final class AnkiDroidExporter {
 
     private static void addNoteViaAnkiApi(Activity activity, SemanticsSnapshot.QuestionData data) {
         try {
-            // Enrich with local SQLite data if the notebook was downloaded (zero network requests)
+            // 1. Apply any previously detected visual gabarito cached for this question in-session
+            VisualGabaritoDetector.applyCached(data);
+
+            // 2. Enrich with local SQLite data if the notebook was downloaded (zero network requests)
             LocalNotebookStore.enrichQuestionFromLocalDb(activity, data);
 
+            // 3. Visually detect the green correct alternative on the rendered Flutter screen (PixelCopy)
+            if (VisualGabaritoDetector.isGabaritoPending(data.gabarito)) {
+                VisualGabaritoDetector.detectFromScreenSync(activity, data);
+            }
+
             // Require official answer (question resolved) before sending to AnkiDroid
-            if (data.gabarito == null
-                    || data.gabarito.trim().isEmpty()
-                    || data.gabarito.toLowerCase(Locale.ROOT).contains("pendente")) {
-                showToast(activity, "Resolva a questão antes de enviar ao AnkiDroid (gabarito pendente).");
+            if (VisualGabaritoDetector.isGabaritoPending(data.gabarito)) {
+                if (data.isResolved) {
+                    showToast(activity, "Role até a alternativa verde (gabarito) e toque em Anki novamente.");
+                } else {
+                    showToast(activity, "Resolva a questão antes de enviar ao AnkiDroid (gabarito pendente).");
+                }
                 return;
             }
 

@@ -42,10 +42,13 @@ public final class LocalNotebookStore {
         }
         File dbFile = context.getDatabasePath(DB_NAME);
         if (dbFile == null || !dbFile.exists()) {
-            // sqflite sometimes places databases under app_flutter or databases/qc.db
-            File alt = new File(context.getApplicationInfo().dataDir, "databases/" + DB_NAME);
-            if (alt.exists()) {
-                dbFile = alt;
+            // sqflite sometimes places databases under databases/qc.db or app_flutter/qc.db
+            File alt1 = new File(context.getApplicationInfo().dataDir, "databases/" + DB_NAME);
+            File alt2 = new File(context.getApplicationInfo().dataDir, "app_flutter/" + DB_NAME);
+            if (alt1.exists()) {
+                dbFile = alt1;
+            } else if (alt2.exists()) {
+                dbFile = alt2;
             } else {
                 return null;
             }
@@ -184,35 +187,48 @@ public final class LocalNotebookStore {
         Cursor c = null;
         try {
             c = db.rawQuery(
-                    "SELECT resolved, year, discipline, examining_board, institute, statement, content " +
-                            "FROM questions WHERE id = ? LIMIT 1",
+                    "SELECT * FROM questions WHERE id = ? LIMIT 1",
                     new String[]{String.valueOf(data.questionId)}
             );
             if (!c.moveToFirst()) {
                 return;
             }
 
-            if (!c.isNull(0) && c.getInt(0) != 0) {
+            int colResolved = c.getColumnIndex("resolved");
+            if (colResolved >= 0 && !c.isNull(colResolved) && c.getInt(colResolved) != 0) {
                 data.isResolved = true;
             }
-            if (data.ano.isEmpty() && !c.isNull(1)) {
-                data.ano = String.valueOf(c.getInt(1));
+            int colYear = c.getColumnIndex("year");
+            if (data.ano.isEmpty() && colYear >= 0 && !c.isNull(colYear)) {
+                data.ano = String.valueOf(c.getInt(colYear));
             }
-            if (data.materia.isEmpty() && !c.isNull(2)) {
-                data.materia = c.getString(2);
+            int colDisc = c.getColumnIndex("discipline");
+            if (data.materia.isEmpty() && colDisc >= 0 && !c.isNull(colDisc)) {
+                data.materia = c.getString(colDisc);
             }
-            if (data.banca.isEmpty() && !c.isNull(3)) {
-                data.banca = c.getString(3);
+            int colBoard = c.getColumnIndex("examining_board");
+            if (data.banca.isEmpty() && colBoard >= 0 && !c.isNull(colBoard)) {
+                data.banca = c.getString(colBoard);
             }
-            if (data.orgao.isEmpty() && !c.isNull(4)) {
-                data.orgao = c.getString(4);
+            int colInst = c.getColumnIndex("institute");
+            if (data.orgao.isEmpty() && colInst >= 0 && !c.isNull(colInst)) {
+                data.orgao = c.getString(colInst);
             }
-            String statement = c.isNull(5) ? null : c.getString(5);
+            int colStmt = c.getColumnIndex("statement");
+            String statement = (colStmt >= 0 && !c.isNull(colStmt)) ? c.getString(colStmt) : null;
             if (statement != null && !statement.trim().isEmpty()) {
                 data.enunciado = statement.trim();
+                data.enrichedFromLocalDb = true;
             }
 
-            String contentJson = c.isNull(6) ? null : c.getString(6);
+            // Direct gabarito column if present in schema
+            String directGab = firstNonEmptyColumn(c, "right_answer", "gabarito", "correct_answer", "answer");
+            if (!directGab.isEmpty() && VisualGabaritoDetector.isGabaritoPending(data.gabarito)) {
+                data.gabarito = directGab;
+            }
+
+            int colContent = c.getColumnIndex("content");
+            String contentJson = (colContent >= 0 && !c.isNull(colContent)) ? c.getString(colContent) : null;
             if (contentJson != null && contentJson.trim().startsWith("{")) {
                 parseContentJson(contentJson, data);
             }
@@ -226,6 +242,19 @@ public final class LocalNotebookStore {
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    private static String firstNonEmptyColumn(Cursor c, String... cols) {
+        for (String col : cols) {
+            int idx = c.getColumnIndex(col);
+            if (idx >= 0 && !c.isNull(idx)) {
+                String val = c.getString(idx);
+                if (val != null && !val.trim().isEmpty()) {
+                    return val.trim();
+                }
+            }
+        }
+        return "";
     }
 
     private static void parseContentJson(String contentJson, SemanticsSnapshot.QuestionData data) {
@@ -264,32 +293,70 @@ public final class LocalNotebookStore {
                 }
             }
 
+            // Right answer / Gabarito (top-level keys)
+            String right = firstNonEmpty(obj,
+                    "right_answer", "rightAnswer", "correct_answer", "correctAnswer",
+                    "gabarito", "answer_key", "answerKey", "right_option", "correct_option");
+
             // Alternatives
             JSONArray alts = obj.optJSONArray("alternatives");
+            String matchedBody = "";
+            boolean isTrueFalse = false;
             if (alts != null && alts.length() > 0) {
                 StringBuilder html = new StringBuilder();
                 StringBuilder plain = new StringBuilder();
+                isTrueFalse = (alts.length() == 2);
                 for (int i = 0; i < alts.length(); i++) {
                     JSONObject alt = alts.optJSONObject(i);
                     if (alt == null) continue;
                     String letter = firstNonEmpty(alt, "letter", "option", "key");
                     String body = firstNonEmpty(alt, "body", "text", "statement", "description");
+                    if (!body.equalsIgnoreCase("Certo") && !body.equalsIgnoreCase("Errado")) {
+                        isTrueFalse = false;
+                    }
                     if (!letter.isEmpty() || !body.isEmpty()) {
                         html.append("<p><strong>").append(SemanticsSnapshot.escapeHtml(letter))
                                 .append(")</strong> ").append(body).append("</p>\n");
                         plain.append(letter).append(") ").append(body).append("\n");
                     }
+
+                    boolean altMarkedCorrect = alt.optBoolean("correct", false)
+                            || alt.optBoolean("is_correct", false)
+                            || alt.optBoolean("isCorrect", false)
+                            || alt.optBoolean("right", false)
+                            || alt.optBoolean("is_right", false)
+                            || alt.optBoolean("isRight", false);
+                    if (altMarkedCorrect && right.isEmpty()) {
+                        right = !letter.isEmpty() ? letter : body;
+                    }
+                    if (!right.isEmpty() && (right.equalsIgnoreCase(letter) || right.equalsIgnoreCase(body))) {
+                        matchedBody = body;
+                    }
                 }
                 if (html.length() > 0) {
                     data.alternativasHtml = html.toString().trim();
                     data.alternativasCompletas = plain.toString().trim();
+                    data.enrichedFromLocalDb = true;
                 }
             }
 
-            // Right answer / Gabarito
-            String right = firstNonEmpty(obj, "right_answer", "rightAnswer", "correct_answer", "gabarito");
             if (!right.isEmpty()) {
-                data.gabarito = right;
+                if (isTrueFalse) {
+                    if (right.equalsIgnoreCase("C") || right.equalsIgnoreCase("Certo")) {
+                        data.gabarito = "Certo";
+                        data.gabaritoTexto = "";
+                    } else if (right.equalsIgnoreCase("E") || right.equalsIgnoreCase("Errado")) {
+                        data.gabarito = "Errado";
+                        data.gabaritoTexto = "";
+                    } else {
+                        data.gabarito = right;
+                    }
+                } else {
+                    data.gabarito = right;
+                    if (data.gabaritoTexto.isEmpty() && !matchedBody.isEmpty()) {
+                        data.gabaritoTexto = matchedBody;
+                    }
+                }
             }
         } catch (Throwable ignored) {
         }
